@@ -11,7 +11,7 @@
 # ///
 """
 Ditado (macOS e Windows): segure a tecla de atalho, fale, solte. O texto e colado onde o cursor estiver,
-e tambem fica registrado no terminal e em ~/ditado/historico.md.
+e tambem fica registrado no terminal e em historico.md (na pasta do script).
 
 Variaveis de ambiente opcionais:
   DITADO_TECLA   = padrao: alt_r no Mac (Option direito), ctrl_r no Windows (Ctrl direito)
@@ -48,7 +48,7 @@ MODELO = os.environ.get(
     "DITADO_MODELO", "mlx-community/whisper-large-v3-turbo" if MAC else "large-v3-turbo"
 )
 COLAR = os.environ.get("DITADO_COLAR", "1") == "1"
-HISTORICO = Path.home() / "ditado" / "historico.md"
+HISTORICO = Path(__file__).resolve().parent / "historico.md"
 
 CINZA, VERDE, VERMELHO, AMARELO, NEGRITO, RESET = (
     "\033[90m", "\033[92m", "\033[91m", "\033[93m", "\033[1m", "\033[0m",

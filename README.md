@@ -1,7 +1,7 @@
 # Ditado
 
 Ditado por voz no terminal, grátis e 100% local (Whisper). Segure uma tecla, fale e solte: o texto é colado onde o cursor estiver.
-Tudo também fica registrado no terminal (separado por dia e hora) e em `~/ditado/historico.md`. Assim, se você não estava com nenhum campo selecionado, o texto não se perde.
+Tudo também fica registrado no terminal (separado por dia e hora) e em `historico.md`, na própria pasta. Assim, se você não estava com nenhum campo selecionado, o texto não se perde.
 
 | Sistema | Motor | Tecla padrão |
 |---|---|---|
@@ -33,7 +33,7 @@ Se o Windows pedir acesso ao microfone, autorize.
 
 ## Atalho opcional
 
-macOS (`~/.zshrc`): `alias ditado="uv run ~/ditado/ditado.py"`
+macOS (`~/.zshrc`): `alias ditado="uv run ~/Documents/dev_/ditado/ditado.py"`
 Windows (`notepad $PROFILE`): `function ditado { uv run $HOME\ditado\ditado.py }`
 
 ## Configuração (variáveis de ambiente)
