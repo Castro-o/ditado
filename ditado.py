@@ -384,9 +384,11 @@ def desenhar_icone(cache: dict):
     elif estado == "gravando":
         recentes = list(niveis)[-N_BARRAS:]
         for i, rms in enumerate(recentes):
-            alt = 2 + 13 * min(1.0, (rms / 0.15) ** 0.7)
+            voz = max(0.0, rms - NIVEL_SILENCIO)  # desconta o ruido de fundo
+            alt = LARG_BARRA if voz == 0 else 3 + 12 * min(1.0, (voz / 0.12) ** 0.7)
             r = NSMakeRect(x0 + i * (LARG_BARRA + ESPACO), meio - alt / 2, LARG_BARRA, alt)
-            NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(r, 1, 1).fill()
+            # sem voz: vira uma bolinha; com voz: barra arredondada
+            NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(r, LARG_BARRA / 2, LARG_BARRA / 2).fill()
     elif estado == "transcrevendo":
         # tres pontinhos pulsando
         fase = int(time.time() * 4) % 3
@@ -464,8 +466,22 @@ def rodar_barra_de_menus():
     app.run()
 
 
+def garantir_uma_copia():
+    """Impede dois ditados abertos ao mesmo tempo (cada um colaria o texto de novo)."""
+    import socket
+
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.bind(("127.0.0.1", 47913))
+    except OSError:
+        print(f"{AMARELO}O Ditado ja esta aberto em outra janela. Feche aquele (Ctrl+C) antes de abrir outro.{RESET}")
+        sys.exit(1)
+    return s  # precisa continuar vivo enquanto o programa roda
+
+
 def main():
     global estado
+    _trava = garantir_uma_copia()
     print(f"{NEGRITO}Ditado{RESET} · idioma {IDIOMA} · historico em {HISTORICO}")
     if MAC and not checar_permissoes_mac():
         estado = "sem_permissao"
