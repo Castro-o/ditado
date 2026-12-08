@@ -21,6 +21,7 @@ Variaveis de ambiente opcionais:
                    outras: cmd_r, f8, f9, ... (nomes do pynput.keyboard.Key)
   DITADO_IDIOMA  = pt (padrao) | en | auto
   DITADO_COLAR   = 1 (padrao) | 0 para so registrar sem colar
+  DITADO_MODELO  = troca o modelo do motor preciso (ex.: "small" no Windows sem placa NVIDIA)
 """
 import json
 import os
@@ -56,7 +57,8 @@ COLAR = os.environ.get("DITADO_COLAR", "1") == "1"
 MOTORES = {
     # nome: (rotulo no menu, modelo)
     "preciso": ("Preciso (Whisper turbo, ~1,3 s)",
-                "mlx-community/whisper-large-v3-turbo" if MAC else "large-v3-turbo"),
+                os.environ.get("DITADO_MODELO",
+                               "mlx-community/whisper-large-v3-turbo" if MAC else "large-v3-turbo")),
     "rapido": ("Rápido (Parakeet, ~0,5 s)", "mlx-community/parakeet-tdt-0.6b-v3"),
 }
 

@@ -56,3 +56,4 @@ Windows (`notepad $PROFILE`): `function ditado { uv run $HOME\ditado\ditado.py }
 | `DITADO_TECLA` | `alt_r` (Mac) / `ctrl_r` (Win) | `f8`, `cmd_r`, `alt_r` |
 | `DITADO_IDIOMA` | `pt` | `en`, `auto` |
 | `DITADO_COLAR` | `1` | `0` para só registrar |
+| `DITADO_MODELO` | large-v3-turbo | no Windows sem placa NVIDIA, `small` é mais rápido |
