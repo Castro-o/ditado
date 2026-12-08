@@ -3,6 +3,19 @@
 Ditado por voz no terminal, grátis e 100% local (Whisper). Segure uma tecla, fale e solte: o texto é colado onde o cursor estiver.
 Tudo também fica registrado no terminal (separado por dia e hora) e em `historico.md`, na própria pasta. Assim, se você não estava com nenhum campo selecionado, o texto não se perde.
 
+## No Mac: ícone na barra de menus
+
+| Ícone | Significa |
+|---|---|
+| 🎙️ | pronto, pode segurar a tecla |
+| 🔴 | gravando |
+| ✍️ | transcrevendo |
+| ⏳ | carregando o modelo |
+| 🚫 | sem permissão de teclado (clique para abrir os Ajustes) |
+
+Pelo menu do ícone você escolhe o motor (**Preciso**, ~1,3 s, ou **Rápido**, ~0,5 s), liga ou desliga os sons e abre o histórico.
+A escolha fica salva.
+
 | Sistema | Motor | Tecla padrão |
 |---|---|---|
 | macOS (Apple Silicon) | `mlx-whisper` | **Option direito** |
@@ -42,5 +55,4 @@ Windows (`notepad $PROFILE`): `function ditado { uv run $HOME\ditado\ditado.py }
 |---|---|---|
 | `DITADO_TECLA` | `alt_r` (Mac) / `ctrl_r` (Win) | `f8`, `cmd_r`, `alt_r` |
 | `DITADO_IDIOMA` | `pt` | `en`, `auto` |
-| `DITADO_MODELO` | large-v3-turbo | no Windows sem GPU, `small` é mais rápido |
 | `DITADO_COLAR` | `1` | `0` para só registrar |

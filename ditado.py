@@ -2,6 +2,8 @@
 # requires-python = ">=3.11,<3.13"
 # dependencies = [
 #   "mlx-whisper; sys_platform == 'darwin'",
+#   "parakeet-mlx; sys_platform == 'darwin'",
+#   "rumps; sys_platform == 'darwin'",
 #   "faster-whisper; sys_platform != 'darwin'",
 #   "pyperclip",
 #   "sounddevice",
@@ -12,16 +14,18 @@
 """
 Ditado (macOS e Windows): segure a tecla de atalho, fale, solte. O texto e colado onde o cursor estiver,
 e tambem fica registrado no terminal e em historico.md (na pasta do script).
+No Mac, um icone na barra de menus mostra o estado e permite trocar entre o motor preciso e o rapido.
 
 Variaveis de ambiente opcionais:
   DITADO_TECLA   = padrao: alt_r no Mac (Option direito), ctrl_r no Windows (Ctrl direito)
                    outras: cmd_r, f8, f9, ... (nomes do pynput.keyboard.Key)
   DITADO_IDIOMA  = pt (padrao) | en | auto
-  DITADO_MODELO  = padrao: whisper large-v3-turbo (MLX no Mac, faster-whisper no Windows)
   DITADO_COLAR   = 1 (padrao) | 0 para so registrar sem colar
 """
+import json
 import os
 import queue
+import signal
 import subprocess
 import sys
 import threading
@@ -39,26 +43,53 @@ if os.name == "nt":
     os.system("")  # liga cores ANSI no terminal do Windows
     sys.stdout.reconfigure(encoding="utf-8")
 
+PASTA = Path(__file__).resolve().parent
+HISTORICO = PASTA / "historico.md"
+CONFIG = PASTA / "config.json"
 SAMPLE_RATE = 16000
 NOME_TECLA = os.environ.get("DITADO_TECLA", "alt_r" if MAC else "ctrl_r")
 TECLA = getattr(keyboard.Key, NOME_TECLA)
 TECLA_COLAR = keyboard.Key.cmd if MAC else keyboard.Key.ctrl
 IDIOMA = os.environ.get("DITADO_IDIOMA", "pt")
-MODELO = os.environ.get(
-    "DITADO_MODELO", "mlx-community/whisper-large-v3-turbo" if MAC else "large-v3-turbo"
-)
 COLAR = os.environ.get("DITADO_COLAR", "1") == "1"
-HISTORICO = Path(__file__).resolve().parent / "historico.md"
+
+MOTORES = {
+    # nome: (rotulo no menu, modelo)
+    "preciso": ("Preciso (Whisper turbo, ~1,3 s)",
+                "mlx-community/whisper-large-v3-turbo" if MAC else "large-v3-turbo"),
+    "rapido": ("Rápido (Parakeet, ~0,5 s)", "mlx-community/parakeet-tdt-0.6b-v3"),
+}
 
 CINZA, VERDE, VERMELHO, AMARELO, NEGRITO, RESET = (
     "\033[90m", "\033[92m", "\033[91m", "\033[93m", "\033[1m", "\033[0m",
 )
 
+
+# ---------- configuracao salva ----------
+def ler_config() -> dict:
+    cfg = {"motor": "preciso", "sons": True}
+    try:
+        cfg.update(json.loads(CONFIG.read_text()))
+    except Exception:
+        pass
+    if not MAC:
+        cfg["motor"] = "preciso"  # Parakeet/MLX so existe no Mac
+    return cfg
+
+
+def salvar_config():
+    CONFIG.write_text(json.dumps(cfg))
+
+
+cfg = ler_config()
+
 # ---------- estado ----------
+# carregando | pronto | gravando | transcrevendo | sem_permissao | erro
+estado = "carregando"
 gravando = False
 blocos: list[np.ndarray] = []
 lock = threading.Lock()
-fila: "queue.Queue[np.ndarray]" = queue.Queue()
+fila: "queue.Queue[tuple]" = queue.Queue()
 kb = keyboard.Controller()
 ultimo_dia_impresso = None
 
@@ -68,6 +99,12 @@ def status(msg: str, cor: str = CINZA):
     sys.stdout.flush()
 
 
+def som(nome: str):
+    if MAC and cfg["sons"]:
+        subprocess.Popen(["afplay", "-v", "0.4", f"/System/Library/Sounds/{nome}.aiff"])
+
+
+# ---------- teclado e microfone ----------
 def callback_audio(indata, frames, t, st):
     if gravando:
         with lock:
@@ -75,31 +112,35 @@ def callback_audio(indata, frames, t, st):
 
 
 def ao_pressionar(tecla):
-    global gravando
-    if tecla == TECLA and not gravando:
+    global gravando, estado
+    if tecla == TECLA and not gravando and estado in ("pronto", "transcrevendo"):
         with lock:
             blocos.clear()
         gravando = True
+        estado = "gravando"
+        som("Tink")
         status("● gravando... (solte para transcrever)", VERMELHO)
 
 
 def ao_soltar(tecla):
-    global gravando
+    global gravando, estado
     if tecla == TECLA and gravando:
         gravando = False
+        estado = "transcrevendo"
+        som("Pop")
         with lock:
             audio = np.concatenate(blocos) if blocos else np.zeros(0, dtype=np.float32)
-        fila.put(audio)
+        fila.put(("audio", audio))
 
 
-# ---------- clipboard / colar ----------
+# ---------- colar ----------
 def colar(texto: str):
     try:
         anterior = pyperclip.paste()
     except Exception:
         anterior = None
     pyperclip.copy(texto)
-    time.sleep(0.05)
+    time.sleep(0.03)
     with kb.pressed(TECLA_COLAR):
         kb.press("v")
         kb.release("v")
@@ -121,7 +162,6 @@ def registrar(texto: str):
         ultimo_dia_impresso = dia
     print(f"\r\033[K{AMARELO}[{hora}]{RESET} {texto}")
 
-    HISTORICO.parent.mkdir(parents=True, exist_ok=True)
     cabecalho = f"## {dia}"
     existente = HISTORICO.read_text(encoding="utf-8") if HISTORICO.exists() else ""
     with HISTORICO.open("a", encoding="utf-8") as f:
@@ -131,62 +171,109 @@ def registrar(texto: str):
 
 
 # ---------- transcricao ----------
-_fw_model = None
+_modelos: dict = {}
 
 
-def transcrever(audio: np.ndarray) -> str:
-    global _fw_model
-    audio = audio.astype(np.float32)
-    idioma = None if IDIOMA == "auto" else IDIOMA
+def carregar(motor: str):
+    if motor in _modelos:
+        return
+    modelo = MOTORES[motor][1]
+    if motor == "rapido":
+        from parakeet_mlx import from_pretrained
 
-    if MAC:
-        import mlx_whisper
+        _modelos[motor] = from_pretrained(modelo)
+    elif MAC:
+        import mlx_whisper  # o modelo fica em cache dentro do mlx_whisper
 
-        r = mlx_whisper.transcribe(
-            audio, path_or_hf_repo=MODELO, language=idioma,
-            condition_on_previous_text=False, no_speech_threshold=0.6,
-        )
-        return r["text"].strip()
-
-    # Windows / Linux: faster-whisper (usa GPU NVIDIA se houver, senao CPU)
-    if _fw_model is None:
+        _modelos[motor] = mlx_whisper
+    else:
         import ctranslate2
         from faster_whisper import WhisperModel
 
         gpu = ctranslate2.get_cuda_device_count() > 0
-        _fw_model = WhisperModel(
-            MODELO, device="cuda" if gpu else "cpu", compute_type="float16" if gpu else "int8"
+        _modelos[motor] = WhisperModel(
+            modelo, device="cuda" if gpu else "cpu", compute_type="float16" if gpu else "int8"
         )
-    segs, _ = _fw_model.transcribe(
-        audio, language=idioma, condition_on_previous_text=False, vad_filter=True
+    transcrever(np.zeros(SAMPLE_RATE, dtype=np.float32), motor)  # aquece
+
+
+def transcrever(audio: np.ndarray, motor: str) -> str:
+    audio = audio.astype(np.float32)
+    idioma = None if IDIOMA == "auto" else IDIOMA
+    m = _modelos[motor]
+
+    if motor == "rapido":
+        import mlx.core as mx
+        from parakeet_mlx.audio import get_logmel
+
+        mel = get_logmel(mx.array(audio), m.preprocessor_config)
+        return m.generate(mel)[0].text.strip()
+
+    if MAC:
+        # temperature=0 fixo: sem "tentar de novo", que causava demoras longas de vez em quando
+        r = m.transcribe(
+            audio, path_or_hf_repo=MOTORES[motor][1], language=idioma, temperature=0.0,
+            condition_on_previous_text=False, no_speech_threshold=0.6,
+        )
+        return r["text"].strip()
+
+    segs, _ = m.transcribe(
+        audio, language=idioma, temperature=0.0, condition_on_previous_text=False, vad_filter=True
     )
     return "".join(s.text for s in segs).strip()
 
 
+def pronto_msg():
+    return f"pronto [{cfg['motor']}]. segure [{NOME_TECLA}] para falar, solte para colar. Ctrl+C sai."
+
+
 def worker():
+    global estado
     while True:
-        audio = fila.get()
+        tipo, dado = fila.get()
+
+        if tipo == "carregar":
+            estado = "carregando"
+            status(f"carregando motor {dado} (na primeira vez ele baixa o modelo)...", AMARELO)
+            try:
+                carregar(dado)
+            except Exception as e:
+                estado = "erro"
+                status(f"erro ao carregar {dado}: {e}\n", VERMELHO)
+                continue
+            estado = "pronto"
+            status(pronto_msg(), VERDE)
+            continue
+
+        audio = dado
+        motor = cfg["motor"]
         dur = len(audio) / SAMPLE_RATE
         # ignora toques acidentais e silencio (evita "alucinacoes" do Whisper)
         if dur < 0.4 or np.sqrt(np.mean(audio**2)) < 0.003:
-            status("pronto. segure a tecla para falar.")
+            if estado == "transcrevendo":
+                estado = "pronto"
+            status(pronto_msg())
             continue
         status(f"… transcrevendo {dur:.1f}s de audio", AMARELO)
         t0 = time.time()
         try:
-            texto = transcrever(audio)
+            texto = transcrever(audio, motor)
         except Exception as e:
+            estado = "pronto"
             status(f"erro na transcricao: {e}\n", VERMELHO)
             continue
+        if estado == "transcrevendo":
+            estado = "pronto"
         if not texto:
-            status("nada reconhecido. segure a tecla para falar.")
+            status("nada reconhecido. " + pronto_msg())
             continue
-        registrar(texto)
         if COLAR:
             colar(texto)
-        status(f"✓ {time.time() - t0:.1f}s · pronto. segure a tecla para falar.", VERDE)
+        registrar(texto)
+        status(f"✓ {time.time() - t0:.1f}s · " + pronto_msg(), VERDE)
 
 
+# ---------- permissoes (Mac) ----------
 def checar_permissoes_mac() -> bool:
     """Sem Acessibilidade + Monitoramento de Entrada o macOS nao entrega as teclas (e falha calado)."""
     import ctypes
@@ -215,25 +302,104 @@ def checar_permissoes_mac() -> bool:
         f"(se nao estiver na lista, clique em + e adicione em Aplicativos/Utilitarios).\n"
         f"Depois {NEGRITO}feche o {app} por completo (Cmd+Q){RESET} e abra de novo.\n"
     )
-    subprocess.run(["open", "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"])
+    abrir_ajustes()
     return False
 
 
-def main():
-    if MAC and not checar_permissoes_mac():
-        return
-    print(f"{NEGRITO}Ditado{RESET} · modelo {MODELO} · idioma {IDIOMA}")
-    print(f"Historico em {HISTORICO}")
-    status("carregando modelo (na primeira vez ele baixa ~1.5 GB)...", AMARELO)
-    # aquece o modelo para a primeira transcricao ja ser rapida
-    transcrever(np.zeros(SAMPLE_RATE, dtype=np.float32))
-    print()
-    status(f"pronto. segure [{NOME_TECLA}] para falar, solte para colar. Ctrl+C sai.", VERDE)
+def abrir_ajustes(_=None):
+    subprocess.run(["open", "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"])
 
+
+# ---------- barra de menus (Mac) ----------
+ICONES = {
+    "carregando": ("⏳", "Carregando modelo..."),
+    "pronto": ("🎙️", "Pronto: segure Option direito para falar"),
+    "gravando": ("🔴", "Gravando..."),
+    "transcrevendo": ("✍️", "Transcrevendo..."),
+    "sem_permissao": ("🚫", "Sem permissão de teclado: clique para abrir os Ajustes"),
+    "erro": ("⚠️", "Erro: veja o terminal"),
+}
+
+
+def sair():
+    print(f"\r\033[K\nate mais.")
+    sys.stdout.flush()
+    os._exit(0)
+
+
+def rodar_barra_de_menus():
+    import rumps
+    from AppKit import NSApplication
+
+    app = rumps.App("Ditado", title=ICONES[estado][0], quit_button=None)
+    item_status = rumps.MenuItem(ICONES[estado][1])
+    itens_motor = {}
+
+    def escolher_motor(sender):
+        for nome, item in itens_motor.items():
+            item.state = item is sender
+            if item is sender and cfg["motor"] != nome:
+                cfg["motor"] = nome
+                salvar_config()
+                fila.put(("carregar", nome))
+
+    for nome, (rotulo, _) in MOTORES.items():
+        item = rumps.MenuItem(rotulo, callback=escolher_motor)
+        item.state = cfg["motor"] == nome
+        itens_motor[nome] = item
+
+    def alternar_sons(sender):
+        cfg["sons"] = not cfg["sons"]
+        sender.state = cfg["sons"]
+        salvar_config()
+
+    item_sons = rumps.MenuItem("Sons ao gravar", callback=alternar_sons)
+    item_sons.state = cfg["sons"]
+
+    app.menu = [
+        item_status,
+        None,
+        "Motor:",
+        *itens_motor.values(),
+        None,
+        item_sons,
+        rumps.MenuItem("Abrir histórico", callback=lambda _: subprocess.run(["open", str(HISTORICO)])),
+        None,
+        rumps.MenuItem("Sair", callback=lambda _: sair()),
+    ]
+
+    ultimo = [None]
+
+    def atualizar(_):
+        if estado != ultimo[0]:
+            ultimo[0] = estado
+            app.title, texto = ICONES[estado]
+            item_status.title = texto
+            item_status.set_callback(abrir_ajustes if estado == "sem_permissao" else None)
+
+    rumps.Timer(atualizar, 0.05).start()
+    signal.signal(signal.SIGINT, lambda *_: sair())
+    NSApplication.sharedApplication().setActivationPolicy_(1)  # sem icone no Dock
+    app.run()
+
+
+def main():
+    global estado
+    print(f"{NEGRITO}Ditado{RESET} · idioma {IDIOMA} · historico em {HISTORICO}")
+    if MAC and not checar_permissoes_mac():
+        estado = "sem_permissao"
+    if estado != "sem_permissao":
+        fila.put(("carregar", cfg["motor"]))
     threading.Thread(target=worker, daemon=True).start()
+
     with sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32", callback=callback_audio):
-        with keyboard.Listener(on_press=ao_pressionar, on_release=ao_soltar) as l:
-            l.join()
+        listener = keyboard.Listener(on_press=ao_pressionar, on_release=ao_soltar)
+        listener.start()
+        if MAC:
+            rodar_barra_de_menus()
+        else:
+            listener.join()
+    print("\nate mais.")
 
 
 if __name__ == "__main__":
