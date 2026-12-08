@@ -22,6 +22,7 @@ Variaveis de ambiente opcionais:
 """
 import os
 import queue
+import subprocess
 import sys
 import threading
 import time
@@ -186,7 +187,41 @@ def worker():
         status(f"✓ {time.time() - t0:.1f}s · pronto. segure a tecla para falar.", VERDE)
 
 
+def checar_permissoes_mac() -> bool:
+    """Sem Acessibilidade + Monitoramento de Entrada o macOS nao entrega as teclas (e falha calado)."""
+    import ctypes
+    import ctypes.util
+
+    from ApplicationServices import AXIsProcessTrustedWithOptions, kAXTrustedCheckOptionPrompt
+
+    iokit = ctypes.cdll.LoadLibrary(ctypes.util.find_library("IOKit"))
+    iokit.IOHIDCheckAccess.restype = ctypes.c_uint32
+    iokit.IOHIDRequestAccess.restype = ctypes.c_bool
+    entrada_ok = iokit.IOHIDCheckAccess(1) == 0
+    if not entrada_ok:
+        iokit.IOHIDRequestAccess(1)  # faz o macOS mostrar o pedido
+    acess_ok = bool(AXIsProcessTrustedWithOptions({kAXTrustedCheckOptionPrompt: True}))
+
+    if entrada_ok and acess_ok:
+        return True
+    app = os.environ.get("TERM_PROGRAM", "seu terminal").replace("Apple_Terminal", "Terminal")
+    print(f"\n{VERMELHO}{NEGRITO}Faltam permissoes para o app \"{app}\":{RESET}")
+    if not acess_ok:
+        print(f"  {VERMELHO}✗{RESET} Acessibilidade")
+    if not entrada_ok:
+        print(f"  {VERMELHO}✗{RESET} Monitoramento de Entrada")
+    print(
+        f"\nAbra Ajustes do Sistema → Privacidade e Seguranca, ligue \"{app}\" nos itens acima\n"
+        f"(se nao estiver na lista, clique em + e adicione em Aplicativos/Utilitarios).\n"
+        f"Depois {NEGRITO}feche o {app} por completo (Cmd+Q){RESET} e abra de novo.\n"
+    )
+    subprocess.run(["open", "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"])
+    return False
+
+
 def main():
+    if MAC and not checar_permissoes_mac():
+        return
     print(f"{NEGRITO}Ditado{RESET} · modelo {MODELO} · idioma {IDIOMA}")
     print(f"Historico em {HISTORICO}")
     status("carregando modelo (na primeira vez ele baixa ~1.5 GB)...", AMARELO)
