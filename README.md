@@ -5,13 +5,16 @@ Tudo também fica registrado no terminal (separado por dia e hora) e em `histori
 
 ## No Mac: ícone na barra de menus
 
+Ícones nativos do macOS (SF Symbols), que seguem o tema claro/escuro da barra:
+
 | Ícone | Significa |
 |---|---|
-| 🎙️ | pronto, pode segurar a tecla |
-| 🔴 | gravando |
-| ✍️ | transcrevendo |
-| ⏳ | carregando o modelo |
-| 🚫 | sem permissão de teclado (clique para abrir os Ajustes) |
+| microfone | pronto, pode segurar a tecla |
+| microfone cheio + ondas | gravando: as barras mostram o volume da sua voz ao vivo |
+| ⚠︎ + linha reta | tecla apertada, mas o microfone não está captando som |
+| microfone + três pontos | transcrevendo |
+| ampulheta | carregando o modelo |
+| microfone riscado | sem permissão de teclado (clique para abrir os Ajustes) |
 
 Pelo menu do ícone você escolhe o motor (**Preciso**, ~1,3 s, ou **Rápido**, ~0,5 s), liga ou desliga os sons e abre o histórico.
 A escolha fica salva.

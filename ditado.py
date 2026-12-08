@@ -31,6 +31,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from datetime import datetime
 from pathlib import Path
 
@@ -94,6 +95,9 @@ lock = threading.Lock()
 fila: "queue.Queue[tuple]" = queue.Queue()
 kb = keyboard.Controller()
 ultimo_dia_impresso = None
+niveis: deque = deque([0.0] * 60, maxlen=60)  # volume (RMS) de cada bloco de 50 ms
+inicio_gravacao = 0.0
+NIVEL_SILENCIO = 0.005  # abaixo disso consideramos que o microfone nao esta captando voz
 
 
 def status(msg: str, cor: str = CINZA):
@@ -109,8 +113,10 @@ def som(nome: str):
 # ---------- teclado e microfone ----------
 def callback_audio(indata, frames, t, st):
     if gravando:
+        bloco = indata[:, 0].copy()
         with lock:
-            blocos.append(indata[:, 0].copy())
+            blocos.append(bloco)
+        niveis.append(float(np.sqrt(np.mean(bloco**2))))
 
 
 def ao_pressionar(tecla):
@@ -118,6 +124,9 @@ def ao_pressionar(tecla):
     if tecla == TECLA and not gravando and estado in ("pronto", "transcrevendo"):
         with lock:
             blocos.clear()
+        niveis.extend([0.0] * niveis.maxlen)
+        global inicio_gravacao
+        inicio_gravacao = time.time()
         gravando = True
         estado = "gravando"
         som("Tink")
@@ -313,14 +322,23 @@ def abrir_ajustes(_=None):
 
 
 # ---------- barra de menus (Mac) ----------
-ICONES = {
-    "carregando": ("⏳", "Carregando modelo..."),
-    "pronto": ("🎙️", "Pronto: segure Option direito para falar"),
-    "gravando": ("🔴", "Gravando..."),
-    "transcrevendo": ("✍️", "Transcrevendo..."),
-    "sem_permissao": ("🚫", "Sem permissão de teclado: clique para abrir os Ajustes"),
-    "erro": ("⚠️", "Erro: veja o terminal"),
+TEXTOS = {
+    "carregando": "Carregando modelo...",
+    "pronto": "Pronto: segure Option direito para falar",
+    "gravando": "Gravando...",
+    "transcrevendo": "Transcrevendo...",
+    "sem_permissao": "Sem permissão de teclado: clique para abrir os Ajustes",
+    "erro": "Erro: veja o terminal",
 }
+SIMBOLOS = {  # SF Symbols, os icones nativos do macOS
+    "carregando": "hourglass",
+    "pronto": "mic",
+    "gravando": "mic.fill",
+    "transcrevendo": "mic",
+    "sem_permissao": "mic.slash",
+    "erro": "exclamationmark.triangle",
+}
+N_BARRAS, LARG_BARRA, ESPACO, ALTURA = 9, 2.0, 1.6, 18.0
 
 
 def sair():
@@ -329,12 +347,64 @@ def sair():
     os._exit(0)
 
 
+def captando_voz() -> bool:
+    """Falso quando a tecla esta apertada ha um tempo e nao chega som nenhum."""
+    if time.time() - inicio_gravacao < 0.7:
+        return True
+    return max(list(niveis)[-14:]) >= NIVEL_SILENCIO
+
+
+def desenhar_icone(cache: dict):
+    """Monta a imagem da barra de menus: simbolo + ondas da voz (ou pontinhos ao transcrever)."""
+    from AppKit import NSBezierPath, NSColor, NSImage, NSImageSymbolConfiguration, NSMakeRect
+
+    silencio = estado == "gravando" and not captando_voz()
+    nome = "exclamationmark.triangle" if silencio else SIMBOLOS[estado]
+    if nome not in cache:
+        img = NSImage.imageWithSystemSymbolName_accessibilityDescription_(nome, "Ditado")
+        conf = NSImageSymbolConfiguration.configurationWithPointSize_weight_(14, 0)
+        cache[nome] = img.imageWithSymbolConfiguration_(conf) if img else None
+    simbolo = cache[nome]
+
+    extra = estado in ("gravando", "transcrevendo")
+    larg_simbolo = simbolo.size().width if simbolo else 14
+    largura = larg_simbolo + (4 + N_BARRAS * (LARG_BARRA + ESPACO) if extra else 0)
+    img = NSImage.alloc().initWithSize_((largura, ALTURA))
+    img.lockFocus()
+    if simbolo:
+        h = simbolo.size().height
+        simbolo.drawInRect_(NSMakeRect(0, (ALTURA - h) / 2, larg_simbolo, h))
+    NSColor.blackColor().set()
+    x0 = larg_simbolo + 4
+    meio = ALTURA / 2
+
+    if estado == "gravando" and silencio:
+        # linha reta: nao esta chegando som
+        NSBezierPath.fillRect_(NSMakeRect(x0, meio - 0.75, N_BARRAS * (LARG_BARRA + ESPACO) - ESPACO, 1.5))
+    elif estado == "gravando":
+        recentes = list(niveis)[-N_BARRAS:]
+        for i, rms in enumerate(recentes):
+            alt = 2 + 13 * min(1.0, (rms / 0.15) ** 0.7)
+            r = NSMakeRect(x0 + i * (LARG_BARRA + ESPACO), meio - alt / 2, LARG_BARRA, alt)
+            NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(r, 1, 1).fill()
+    elif estado == "transcrevendo":
+        # tres pontinhos pulsando
+        fase = int(time.time() * 4) % 3
+        for i in range(3):
+            d = 3.2 if i == fase else 2.2
+            cx = x0 + 4 + i * 7
+            NSBezierPath.bezierPathWithOvalInRect_(NSMakeRect(cx - d / 2, meio - d / 2, d, d)).fill()
+    img.unlockFocus()
+    img.setTemplate_(True)  # fica branco/preto sozinho, igual aos icones do sistema
+    return img, silencio
+
+
 def rodar_barra_de_menus():
     import rumps
     from AppKit import NSApplication
 
-    app = rumps.App("Ditado", title=ICONES[estado][0], quit_button=None)
-    item_status = rumps.MenuItem(ICONES[estado][1])
+    app = rumps.App("Ditado", title="Ditado", quit_button=None)
+    item_status = rumps.MenuItem(TEXTOS[estado])
     itens_motor = {}
 
     def escolher_motor(sender):
@@ -370,13 +440,22 @@ def rodar_barra_de_menus():
         rumps.MenuItem("Sair", callback=lambda _: sair()),
     ]
 
+    cache_simbolos: dict = {}
     ultimo = [None]
 
     def atualizar(_):
+        animado = estado in ("gravando", "transcrevendo")
+        if not animado and estado == ultimo[0]:
+            return
+        botao = app._nsapp.nsstatusitem.button()
+        img, silencio = desenhar_icone(cache_simbolos)
+        botao.setImage_(img)
+        botao.setTitle_("")
+        texto = "Não estou ouvindo nada: confira o microfone" if silencio else TEXTOS[estado]
+        if item_status.title != texto:
+            item_status.title = texto
         if estado != ultimo[0]:
             ultimo[0] = estado
-            app.title, texto = ICONES[estado]
-            item_status.title = texto
             item_status.set_callback(abrir_ajustes if estado == "sem_permissao" else None)
 
     rumps.Timer(atualizar, 0.05).start()
@@ -394,7 +473,7 @@ def main():
         fila.put(("carregar", cfg["motor"]))
     threading.Thread(target=worker, daemon=True).start()
 
-    with sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32", callback=callback_audio):
+    with sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32", blocksize=800, callback=callback_audio):
         listener = keyboard.Listener(on_press=ao_pressionar, on_release=ao_soltar)
         listener.start()
         if MAC:
