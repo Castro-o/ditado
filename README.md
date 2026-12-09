@@ -26,31 +26,24 @@ A escolha fica salva.
 
 Na primeira execução ele baixa o modelo `large-v3-turbo` (~1,5 GB).
 
-## Instalação
+## Instalação (um comando)
 
-Só precisa do [uv](https://docs.astral.sh/uv/). Ele instala o Python e as dependências sozinho.
-
-**macOS**
+**macOS** (chip Apple M1 ou mais novo). Abra o Terminal e cole:
 ```sh
-brew install uv
-git clone https://github.com/Castro-o/ditado.git ~/ditado
-cd ~/ditado && uv run ditado.py
+curl -LsSf https://raw.githubusercontent.com/Castro-o/ditado/main/install.sh | sh
 ```
-Na primeira vez, dê ao app do terminal as permissões de **Microfone**, **Acessibilidade** e **Monitoramento de Entrada**
-(Ajustes do Sistema → Privacidade e Segurança). Depois reabra o terminal.
 
-**Windows (PowerShell)**
+**Windows**. Abra o PowerShell e cole:
 ```powershell
-powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
-git clone https://github.com/Castro-o/ditado.git $HOME\ditado
-cd $HOME\ditado; uv run ditado.py
+irm https://raw.githubusercontent.com/Castro-o/ditado/main/install.ps1 | iex
 ```
-Se o Windows pedir acesso ao microfone, autorize.
 
-## Atalho opcional
+Depois, feche o terminal, abra um novo e digite **`ditado`**. Para atualizar, rode o mesmo comando de instalação de novo.
 
-macOS (`~/.zshrc`): `alias ditado="uv run ~/Documents/dev_/ditado/ditado.py"`
-Windows (`notepad $PROFILE`): `function ditado { uv run $HOME\ditado\ditado.py }`
+Na primeira vez ele baixa o modelo de voz (~1,5 GB). No Mac, o sistema pede permissões para o Terminal
+(**Microfone**, **Acessibilidade** e **Monitoramento de Entrada**): libere, feche o Terminal com Cmd+Q e abra de novo.
+
+Para usar: segure **Option direito** (Mac) ou **Ctrl direito** (Windows), fale e solte.
 
 ## Configuração (variáveis de ambiente)
 
