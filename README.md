@@ -28,16 +28,21 @@ Na primeira execução ele baixa o modelo `large-v3-turbo` (~1,5 GB).
 
 ## Instalação
 
-Você recebeu a pasta `ditado` (ou um `ditado.zip`, que basta abrir com dois cliques para virar pasta).
+Passo a passo completo: **[INSTALAR.md](INSTALAR.md)**.
 
-**macOS** (chip Apple M1 ou mais novo). Abra o Terminal, digite `sh ` (com espaço), **arraste o arquivo `install.sh`
-da pasta para dentro do Terminal** e aperte Enter.
+**macOS** (chip Apple). No Terminal:
+```sh
+curl -LsSf https://raw.githubusercontent.com/Castro-o/ditado/main/install.sh | sh
+```
 
-**Windows**: clique com o botão direito em `install.ps1` → **Executar com o PowerShell**.
+**Windows**. No PowerShell:
+```powershell
+irm https://raw.githubusercontent.com/Castro-o/ditado/main/install.ps1 | iex
+```
 
-Depois, feche o terminal, abra um novo e digite **`ditado`**. Para atualizar, rode o instalador de uma versão mais nova da pasta.
+Depois, feche o terminal, abra um novo e digite **`ditado`**. Para atualizar, rode o mesmo comando de novo.
 
-Na primeira vez ele baixa o modelo de voz (~1,5 GB). No Mac, o sistema pede permissões para o Terminal
+Na primeira vez ele baixa o modelo de voz (~1 GB). No Mac, o sistema pede permissões para o Terminal
 (**Microfone**, **Acessibilidade** e **Monitoramento de Entrada**): libere, feche o Terminal com Cmd+Q e abra de novo.
 
 Para usar: segure **Option direito** (Mac) ou **Ctrl direito** (Windows), fale e solte.

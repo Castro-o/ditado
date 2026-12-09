@@ -67,7 +67,7 @@ Pronto! Feche este Terminal, abra um novo e digite:
     ditado
 
 Na primeira vez:
-  - ele baixa o modelo de voz (~1,5 GB), so uma vez;
+  - ele baixa o modelo de voz (~1 GB), so uma vez;
   - o macOS vai pedir permissoes para o Terminal (Microfone, Acessibilidade e
     Monitoramento de Entrada). Libere, feche o Terminal (Cmd+Q) e abra de novo.
 
