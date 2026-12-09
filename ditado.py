@@ -99,6 +99,16 @@ niveis: deque = deque([0.0] * 60, maxlen=60)  # volume (RMS) de cada bloco de 50
 inicio_gravacao = 0.0
 NIVEL_SILENCIO = 0.005  # abaixo disso consideramos que o microfone nao esta captando voz
 
+# transcricao enquanto voce fala: a cada pausa (depois de ~8 s) o trecho ja vai sendo transcrito,
+# entao ao soltar a tecla so falta o ultimo pedaco, nao importa quanto tempo voce falou
+BLOCO_S = 0.05            # cada bloco do microfone tem 50 ms
+TRECHO_MIN_S = 8.0        # so corta depois de juntar pelo menos isso
+TRECHO_MAX_S = 25.0       # se nao houver pausa, corta assim mesmo
+rms_blocos: list[float] = []
+cortado = 0               # quantos blocos da gravacao atual ja foram mandados para transcrever
+gravacao_id = 0
+t_soltar = 0.0
+
 
 def status(msg: str, cor: str = CINZA):
     sys.stdout.write(f"\r\033[K{cor}{msg}{RESET}")
@@ -114,16 +124,22 @@ def som(nome: str):
 def callback_audio(indata, frames, t, st):
     if gravando:
         bloco = indata[:, 0].copy()
+        rms = float(np.sqrt(np.mean(bloco**2)))
         with lock:
             blocos.append(bloco)
-        niveis.append(float(np.sqrt(np.mean(bloco**2))))
+            rms_blocos.append(rms)
+        niveis.append(rms)
 
 
 def ao_pressionar(tecla):
     global gravando, estado
     if tecla == TECLA and not gravando and estado in ("pronto", "transcrevendo"):
+        global cortado, gravacao_id
         with lock:
             blocos.clear()
+            rms_blocos.clear()
+            cortado = 0
+            gravacao_id += 1
         niveis.extend([0.0] * niveis.maxlen)
         global inicio_gravacao
         inicio_gravacao = time.time()
@@ -134,14 +150,46 @@ def ao_pressionar(tecla):
 
 
 def ao_soltar(tecla):
-    global gravando, estado
+    global gravando, estado, cortado, t_soltar
     if tecla == TECLA and gravando:
         gravando = False
+        t_soltar = time.time()
         estado = "transcrevendo"
         som("Pop")
         with lock:
-            audio = np.concatenate(blocos) if blocos else np.zeros(0, dtype=np.float32)
-        fila.put(("audio", audio))
+            resto = blocos[cortado:]
+            cortado = len(blocos)
+            audio = np.concatenate(resto) if resto else np.zeros(0, dtype=np.float32)
+            gid = gravacao_id
+        fila.put(("final", (gid, audio)))
+
+
+def fatiador():
+    """Enquanto voce fala, corta o audio nas pausas e manda os trechos para transcrever."""
+    global cortado
+    while True:
+        time.sleep(0.25)
+        if not gravando:
+            continue
+        with lock:
+            n = len(blocos)
+            pendente_s = (n - cortado) * BLOCO_S
+            if pendente_s < TRECHO_MIN_S:
+                continue
+            ini = cortado + int(6.0 / BLOCO_S)  # procura a pausa entre 6 s e agora
+            r = np.array(rms_blocos[ini : n - 2])
+            if len(r) < 4:
+                continue
+            janela = np.convolve(r, np.ones(4) / 4, mode="valid")  # 200 ms
+            i = int(np.argmin(janela))
+            limite = max(NIVEL_SILENCIO * 2, 0.25 * float(np.median(rms_blocos[cortado:n])))
+            if janela[i] >= limite and pendente_s < TRECHO_MAX_S:
+                continue  # ainda sem pausa: espera mais um pouco
+            corte = ini + i + 2  # meio da pausa
+            audio = np.concatenate(blocos[cortado:corte])
+            cortado = corte
+            gid = gravacao_id
+        fila.put(("parte", (gid, audio)))
 
 
 # ---------- colar ----------
@@ -229,7 +277,7 @@ def carregar(motor: str):
     transcrever(np.zeros(SAMPLE_RATE, dtype=np.float32), motor)  # aquece
 
 
-def transcrever(audio: np.ndarray, motor: str) -> str:
+def transcrever(audio: np.ndarray, motor: str, contexto: str = "") -> str:
     audio = audio.astype(np.float32)
     idioma = None if IDIOMA == "auto" else IDIOMA
     m = _modelos[motor]
@@ -243,14 +291,17 @@ def transcrever(audio: np.ndarray, motor: str) -> str:
 
     if MAC:
         # temperature=0 fixo: sem "tentar de novo", que causava demoras longas de vez em quando
+        # contexto = o que ja foi transcrito antes, para continuar a frase com a pontuacao certa
         r = m.transcribe(
             audio, path_or_hf_repo=MOTORES[motor][1], language=idioma, temperature=0.0,
             condition_on_previous_text=False, no_speech_threshold=0.6,
+            initial_prompt=contexto or None,
         )
         return r["text"].strip()
 
     segs, _ = m.transcribe(
-        audio, language=idioma, temperature=0.0, condition_on_previous_text=False, vad_filter=True
+        audio, language=idioma, temperature=0.0, condition_on_previous_text=False, vad_filter=True,
+        initial_prompt=contexto or None,
     )
     return "".join(s.text for s in segs).strip()
 
@@ -261,6 +312,7 @@ def pronto_msg():
 
 def worker():
     global estado
+    partes: dict[int, list[str]] = {}  # textos ja transcritos de cada gravacao
     while True:
         tipo, dado = fila.get()
 
@@ -277,32 +329,36 @@ def worker():
             status(pronto_msg(), VERDE)
             continue
 
-        audio = dado
+        # "parte" = trecho cortado enquanto voce ainda fala; "final" = o resto, ao soltar a tecla
+        gid, audio = dado
         motor = cfg["motor"]
+        textos = partes.setdefault(gid, [])
         dur = len(audio) / SAMPLE_RATE
         # ignora toques acidentais e silencio (evita "alucinacoes" do Whisper)
-        if dur < 0.4 or np.sqrt(np.mean(audio**2)) < 0.003:
-            if estado == "transcrevendo":
-                estado = "pronto"
-            status(pronto_msg())
+        if dur >= 0.4 and np.sqrt(np.mean(audio**2)) >= 0.003:
+            if tipo == "final":
+                status(f"… transcrevendo o ultimo trecho ({dur:.1f}s)", AMARELO)
+            try:
+                txt = transcrever(audio, motor, contexto=" ".join(textos)[-200:])
+                if txt:
+                    textos.append(txt)
+            except Exception as e:
+                status(f"erro na transcricao: {e}\n", VERMELHO)
+        if tipo == "parte":
             continue
-        status(f"… transcrevendo {dur:.1f}s de audio", AMARELO)
-        t0 = time.time()
-        try:
-            texto = transcrever(audio, motor)
-        except Exception as e:
-            estado = "pronto"
-            status(f"erro na transcricao: {e}\n", VERMELHO)
-            continue
+
+        partes.pop(gid, None)
         if estado == "transcrevendo":
             estado = "pronto"
+        texto = " ".join(textos)
         if not texto:
             status("nada reconhecido. " + pronto_msg())
             continue
         if COLAR:
             colar(texto)
+        espera = time.time() - t_soltar
         registrar(texto)
-        status(f"✓ {time.time() - t0:.1f}s · " + pronto_msg(), VERDE)
+        status(f"✓ colou {espera:.1f}s depois de soltar · " + pronto_msg(), VERDE)
 
 
 # ---------- permissoes (Mac) ----------
@@ -510,6 +566,7 @@ def main():
     if estado != "sem_permissao":
         fila.put(("carregar", cfg["motor"]))
     threading.Thread(target=worker, daemon=True).start()
+    threading.Thread(target=fatiador, daemon=True).start()
 
     with sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32", blocksize=800, callback=callback_audio):
         listener = keyboard.Listener(on_press=ao_pressionar, on_release=ao_soltar)
