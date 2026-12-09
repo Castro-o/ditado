@@ -47,7 +47,7 @@ e fica salvo no arquivo `historico.md`, dentro da pasta `ditado`.
 
 ## Na primeira vez
 
-- Ele baixa o modelo de voz (cerca de 1 GB). Isso acontece só uma vez.
+- Ele baixa o modelo de voz (cerca de 1 GB). Isso acontece só uma vez. Detalhes sobre os modelos em [MODELOS.md](MODELOS.md).
 - **No Mac**, o sistema pede permissão para o Terminal usar o **Microfone**, a **Acessibilidade** e o
   **Monitoramento de Entrada**. Libere os três em *Ajustes do Sistema → Privacidade e Segurança*.
   Depois, feche o Terminal por completo (`Cmd + Q`) e abra de novo.

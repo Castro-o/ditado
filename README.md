@@ -24,7 +24,7 @@ A escolha fica salva.
 | macOS (Apple Silicon) | `mlx-whisper` | **Option direito** |
 | Windows | `faster-whisper` (usa GPU NVIDIA se tiver) | **Ctrl direito** |
 
-Na primeira execução ele baixa o modelo `large-v3-turbo` (~1,5 GB).
+Quais modelos de voz são usados, de onde vêm e a velocidade de cada um: **[MODELOS.md](MODELOS.md)**.
 
 ## Instalação
 
