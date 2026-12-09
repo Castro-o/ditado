@@ -37,6 +37,9 @@ Deixe essa janela aberta (pode minimizar). Agora, em qualquer programa:
 3. Fale.
 4. Solte a tecla. O texto aparece sozinho.
 
+**Mãos livres:** se não quiser ficar segurando, **toque duas vezes rápido** na mesma tecla. Ele começa a gravar
+sozinho. Quando terminar de falar, toque duas vezes de novo para parar e colar o texto.
+
 Para desligar: aperte `Ctrl + C` na janela do Terminal ou feche a janela.
 
 Se você não tiver clicado em nenhum lugar, nada se perde: o texto aparece no Terminal, com data e hora,

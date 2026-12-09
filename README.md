@@ -46,6 +46,7 @@ Na primeira vez ele baixa o modelo de voz (~1 GB). No Mac, o sistema pede permis
 (**Microfone**, **Acessibilidade** e **Monitoramento de Entrada**): libere, feche o Terminal com Cmd+Q e abra de novo.
 
 Para usar: segure **Option direito** (Mac) ou **Ctrl direito** (Windows), fale e solte.
+Ou, sem segurar: **toque 2x** na tecla para começar a gravar e **toque 2x** de novo para parar e colar.
 
 ## Configuração (variáveis de ambiente)
 

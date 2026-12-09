@@ -131,37 +131,95 @@ def callback_audio(indata, frames, t, st):
         niveis.append(rms)
 
 
+# Dois jeitos de usar a mesma tecla:
+#   segurar      -> grava enquanto estiver apertada, solta e cola
+#   toque duplo  -> "maos livres": grava sem segurar; outro toque duplo para e cola
+TOQUE_MAX_S = 0.3       # apertar e soltar mais rapido que isso conta como "toque"
+DUPLO_MAX_S = 0.5       # dois toques dentro desse intervalo = toque duplo
+modo = None             # None | "segurar" | "maos_livres"
+tecla_baixa = False
+t_press = 0.0
+ultimo_toque = 0.0
+
+
+def iniciar_gravacao():
+    global gravando, estado, cortado, gravacao_id, inicio_gravacao
+    with lock:
+        blocos.clear()
+        rms_blocos.clear()
+        cortado = 0
+        gravacao_id += 1
+    niveis.extend([0.0] * niveis.maxlen)
+    inicio_gravacao = time.time()
+    gravando = True
+    estado = "gravando"
+
+
+def finalizar_gravacao():
+    global gravando, estado, cortado, t_soltar, modo
+    modo = None
+    gravando = False
+    t_soltar = time.time()
+    estado = "transcrevendo"
+    som("Pop")
+    with lock:
+        resto = blocos[cortado:]
+        cortado = len(blocos)
+        audio = np.concatenate(resto) if resto else np.zeros(0, dtype=np.float32)
+        gid = gravacao_id
+    fila.put(("final", (gid, audio)))
+
+
+def cancelar_se_foi_toque_simples(toque):
+    """Um toque so (sem o segundo) nao e para gravar: descarta em silencio."""
+    global gravando, estado, modo
+    time.sleep(DUPLO_MAX_S)
+    if modo == "segurar" and ultimo_toque == toque and not tecla_baixa:
+        modo = None
+        gravando = False
+        estado = "pronto"
+        status(pronto_msg())
+
+
 def ao_pressionar(tecla):
-    global gravando, estado
-    if tecla == TECLA and not gravando and estado in ("pronto", "transcrevendo"):
-        global cortado, gravacao_id
-        with lock:
-            blocos.clear()
-            rms_blocos.clear()
-            cortado = 0
-            gravacao_id += 1
-        niveis.extend([0.0] * niveis.maxlen)
-        global inicio_gravacao
-        inicio_gravacao = time.time()
-        gravando = True
-        estado = "gravando"
+    global modo, tecla_baixa, t_press
+    if tecla != TECLA or tecla_baixa:
+        return
+    tecla_baixa = True
+    t_press = time.time()
+    if modo is None and estado in ("pronto", "transcrevendo"):
+        iniciar_gravacao()
+        modo = "segurar"
         som("Tink")
-        status("● gravando... (solte para transcrever)", VERMELHO)
+        status("● gravando... (solte para colar, ou toque 2x para maos livres)", VERMELHO)
 
 
 def ao_soltar(tecla):
-    global gravando, estado, cortado, t_soltar
-    if tecla == TECLA and gravando:
-        gravando = False
-        t_soltar = time.time()
-        estado = "transcrevendo"
-        som("Pop")
-        with lock:
-            resto = blocos[cortado:]
-            cortado = len(blocos)
-            audio = np.concatenate(resto) if resto else np.zeros(0, dtype=np.float32)
-            gid = gravacao_id
-        fila.put(("final", (gid, audio)))
+    global modo, tecla_baixa, ultimo_toque
+    if tecla != TECLA:
+        return
+    tecla_baixa = False
+    agora = time.time()
+    toque = agora - t_press < TOQUE_MAX_S
+    duplo = toque and agora - ultimo_toque < DUPLO_MAX_S
+
+    if modo == "segurar":
+        if not toque:
+            finalizar_gravacao()  # segurou e soltou: jeito normal
+        elif duplo:
+            modo = "maos_livres"  # toque duplo: continua gravando sem segurar
+            ultimo_toque = 0.0
+            som("Tink")
+            status("● gravando em MAOS LIVRES... (toque 2x para parar e colar)", VERMELHO)
+        else:
+            ultimo_toque = agora  # primeiro toque: espera para ver se vem o segundo
+            threading.Thread(target=cancelar_se_foi_toque_simples, args=(agora,), daemon=True).start()
+    elif modo == "maos_livres" and toque:
+        if duplo:
+            ultimo_toque = 0.0
+            finalizar_gravacao()
+        else:
+            ultimo_toque = agora
 
 
 def fatiador():
@@ -401,8 +459,8 @@ def abrir_ajustes(_=None):
 # ---------- barra de menus (Mac) ----------
 TEXTOS = {
     "carregando": "Carregando modelo...",
-    "pronto": "Pronto: segure Option direito para falar",
-    "gravando": "Gravando...",
+    "pronto": "Pronto: segure Option direito, ou toque 2x para mãos livres",
+    "gravando": "Gravando: solte para colar",
     "transcrevendo": "Transcrevendo...",
     "sem_permissao": "Sem permissão de teclado: clique para abrir os Ajustes",
     "erro": "Erro: veja o terminal",
@@ -532,6 +590,8 @@ def rodar_barra_de_menus():
         botao.setImage_(img)
         botao.setTitle_("")
         texto = "Não estou ouvindo nada: confira o microfone" if silencio else TEXTOS[estado]
+        if estado == "gravando" and modo == "maos_livres" and not silencio:
+            texto = "Gravando (mãos livres): toque 2x no Option direito para parar"
         if item_status.title != texto:
             item_status.title = texto
         if estado != ultimo[0]:
