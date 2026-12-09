@@ -57,9 +57,9 @@ COLAR = os.environ.get("DITADO_COLAR", "1") == "1"
 
 MOTORES = {
     # nome: (rotulo no menu, modelo)
-    "preciso": ("Preciso (Whisper turbo, ~1,3 s)",
+    "preciso": ("Preciso (Whisper turbo, ~1,2 s)",
                 os.environ.get("DITADO_MODELO",
-                               "mlx-community/whisper-large-v3-turbo" if MAC else "large-v3-turbo")),
+                               "mlx-community/whisper-large-v3-turbo-q4" if MAC else "large-v3-turbo")),
     "rapido": ("Rápido (Parakeet, ~0,5 s)", "mlx-community/parakeet-tdt-0.6b-v3"),
 }
 
@@ -185,9 +185,30 @@ def registrar(texto: str):
 _modelos: dict = {}
 
 
+def travar_na_memoria():
+    """Impede o macOS de mandar o modelo para o swap (era isso que deixava lento depois de um tempo parado)."""
+    import mlx.core as mx
+
+    info = mx.device_info() if hasattr(mx, "device_info") else mx.metal.device_info()
+    mx.set_wired_limit(min(3 * 2**30, int(info["max_recommended_working_set_size"])))
+
+
+def desligar_app_nap():
+    """O macOS deixa lentos os programas sem janela em foco (App Nap). Pedimos para nao fazer isso."""
+    from Foundation import NSProcessInfo
+
+    NSActivityUserInitiated, NSActivityLatencyCritical = 0x00FFFFFF, 0xFF00000000
+    global _atividade  # precisa ficar guardado, senao o pedido e cancelado
+    _atividade = NSProcessInfo.processInfo().beginActivityWithOptions_reason_(
+        NSActivityUserInitiated | NSActivityLatencyCritical, "Ditado por voz responde na hora"
+    )
+
+
 def carregar(motor: str):
     if motor in _modelos:
         return
+    if MAC and not _modelos:
+        travar_na_memoria()
     modelo = MOTORES[motor][1]
     if motor == "rapido":
         from parakeet_mlx import from_pretrained
@@ -402,6 +423,7 @@ def desenhar_icone(cache: dict):
 
 
 def rodar_barra_de_menus():
+    desligar_app_nap()
     import rumps
     from AppKit import NSApplication
 

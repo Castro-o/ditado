@@ -16,7 +16,7 @@ Tudo também fica registrado no terminal (separado por dia e hora) e em `histori
 | ampulheta | carregando o modelo |
 | microfone riscado | sem permissão de teclado (clique para abrir os Ajustes) |
 
-Pelo menu do ícone você escolhe o motor (**Preciso**, ~1,3 s, ou **Rápido**, ~0,5 s), liga ou desliga os sons e abre o histórico.
+Pelo menu do ícone você escolhe o motor (**Preciso**, ~1,2 s, ou **Rápido**, ~0,5 s), liga ou desliga os sons e abre o histórico.
 A escolha fica salva.
 
 | Sistema | Motor | Tecla padrão |
