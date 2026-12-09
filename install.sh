@@ -1,6 +1,7 @@
 #!/bin/sh
 # Instalador do Ditado para macOS. Uso:
-#   curl -LsSf https://raw.githubusercontent.com/Castro-o/ditado/main/install.sh | sh
+#   pasta recebida (ZIP):   sh install.sh   (de dentro da pasta, ou arrastando o arquivo para o Terminal)
+#   repositorio publico:    curl -LsSf https://raw.githubusercontent.com/Castro-o/ditado/main/install.sh | sh
 # Rodar de novo atualiza para a versao mais nova.
 set -e
 
@@ -25,13 +26,24 @@ if ! command -v uv >/dev/null 2>&1 && [ ! -x "$HOME/.local/bin/uv" ]; then
 fi
 UV="$(command -v uv 2>/dev/null || echo "$HOME/.local/bin/uv")"
 
-# 2. baixa (ou atualiza) os arquivos, sem precisar de git
-TMP="$(mktemp -d)"
-curl -LsSf "${DITADO_TAR:-$REPO/archive/refs/heads/main.tar.gz}" | tar -xz -C "$TMP"
+# 2. pega os arquivos: da pasta onde este instalador esta (ZIP recebido) ou do GitHub
+ORIGEM="$(cd "$(dirname "$0")" 2>/dev/null && pwd)"
 mkdir -p "$PASTA"
-# copia tudo, mas nunca apaga o historico e as configuracoes de quem ja usa
-cp -R "$TMP"/ditado-main/. "$PASTA"/
-rm -rf "$TMP"
+if [ "$(basename "$0")" = "install.sh" ] && [ -f "$ORIGEM/ditado.py" ]; then
+  if [ "$ORIGEM" != "$PASTA" ]; then
+    echo "==> Copiando arquivos de $ORIGEM"
+    # copia tudo, mas nunca apaga o historico e as configuracoes de quem ja usa
+    cp -R "$ORIGEM"/. "$PASTA"/
+  fi
+else
+  echo "==> Baixando do GitHub"
+  TMP="$(mktemp -d)"
+  curl -LsSf "${DITADO_TAR:-$REPO/archive/refs/heads/main.tar.gz}" | tar -xz -C "$TMP"
+  cp -R "$TMP"/ditado-main/. "$PASTA"/
+  rm -rf "$TMP"
+fi
+# arquivos vindos da internet ficam "em quarentena" e o macOS bloqueia o duplo clique
+xattr -dr com.apple.quarantine "$PASTA" 2>/dev/null || true
 chmod +x "$PASTA/Abrir Ditado.command"
 
 # 3. comando "ditado" no terminal

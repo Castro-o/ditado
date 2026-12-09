@@ -1,5 +1,6 @@
-# Instalador do Ditado para Windows. Uso (no PowerShell):
-#   irm https://raw.githubusercontent.com/Castro-o/ditado/main/install.ps1 | iex
+# Instalador do Ditado para Windows. Uso:
+#   pasta recebida (ZIP):   botao direito no install.ps1 -> "Executar com o PowerShell"
+#   repositorio publico:    irm https://raw.githubusercontent.com/Castro-o/ditado/main/install.ps1 | iex
 # Rodar de novo atualiza para a versao mais nova.
 $ErrorActionPreference = "Stop"
 $Repo = "https://github.com/Castro-o/ditado"
@@ -14,14 +15,23 @@ if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
     $env:Path = "$HOME\.local\bin;$env:Path"
 }
 
-# 2. baixa (ou atualiza) os arquivos, sem precisar de git
-$Tmp = Join-Path $env:TEMP ("ditado-" + [guid]::NewGuid())
-New-Item -ItemType Directory -Force $Tmp | Out-Null
-Invoke-WebRequest "$Repo/archive/refs/heads/main.zip" -OutFile "$Tmp\d.zip"
-Expand-Archive "$Tmp\d.zip" -DestinationPath $Tmp
+# 2. pega os arquivos: da pasta onde este instalador esta (ZIP recebido) ou do GitHub
 New-Item -ItemType Directory -Force $Pasta | Out-Null
-Copy-Item "$Tmp\ditado-main\*" $Pasta -Recurse -Force
-Remove-Item $Tmp -Recurse -Force
+if ($PSScriptRoot -and (Test-Path (Join-Path $PSScriptRoot "ditado.py"))) {
+    if ((Resolve-Path $PSScriptRoot).Path -ne (Resolve-Path $Pasta).Path) {
+        Write-Host "==> Copiando arquivos de $PSScriptRoot"
+        Copy-Item "$PSScriptRoot\*" $Pasta -Recurse -Force
+    }
+} else {
+    Write-Host "==> Baixando do GitHub"
+    $Tmp = Join-Path $env:TEMP ("ditado-" + [guid]::NewGuid())
+    New-Item -ItemType Directory -Force $Tmp | Out-Null
+    Invoke-WebRequest "$Repo/archive/refs/heads/main.zip" -OutFile "$Tmp\d.zip"
+    Expand-Archive "$Tmp\d.zip" -DestinationPath $Tmp
+    Copy-Item "$Tmp\ditado-main\*" $Pasta -Recurse -Force
+    Remove-Item $Tmp -Recurse -Force
+}
+Get-ChildItem $Pasta -Recurse | Unblock-File
 
 # 3. comando "ditado" no PowerShell
 if (-not (Test-Path $PROFILE)) { New-Item -ItemType File -Force $PROFILE | Out-Null }
