@@ -33,7 +33,7 @@ Originais: [openai/whisper-large-v3-turbo](https://huggingface.co/openai/whisper
 
 ## Velocidade medida
 
-MacBook com chip M4 e 16 GB de RAM. "Espera" é o tempo entre soltar a tecla e o texto aparecer.
+Mac com chip M4 e 16 GB de RAM. "Espera" é o tempo entre soltar a tecla e o texto aparecer.
 
 | Quanto tempo você falou | Preciso | Rápido |
 |---|---|---|
